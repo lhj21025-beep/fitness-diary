@@ -3854,6 +3854,27 @@ function workoutTimeComparisonHTML(items,workouts) {
     +'<p class="text-xs text-gray-500 dark:text-gray-400 mt-1">예상 '+e.known+'/'+e.total+'세트 · 실제 시간 기록 '+a.known+'/'+a.total+'세트. 실제는 선택일 전체 기록의 세트 간 시간 합계(휴식·이동 포함), 유산소는 기록된 운동시간입니다. 첫 세트 시간이 없으면 일부 기록으로 표시합니다.</p>'
     +'<details class="text-xs text-gray-500 dark:text-gray-400 mt-2"><summary class="cursor-pointer">계산 기준</summary><p class="mt-1">예상은 현재 계획과 해당 날짜 이전의 동일 종목 기록으로 재계산합니다. 최근 60개 중 비슷한 횟수 최대 7개의 중앙값(최소 3개), 10초 미만·10분 초과 간격 제외. 준비·마무리 시간 제외. 계획 외 운동이나 슈퍼세트 휴식 방식에 따라 차이가 날 수 있습니다.</p></details>';
 }
+function planItemActualTimeLabel(item,workouts) {
+  var keys=new Set(),ids=new Set();
+  (item.sets||[]).forEach(function(set){
+    (item.part==='__super__'?['1','2']:['']).forEach(function(k){
+      keys.add(JSON.stringify([k?set['part'+k]:item.part,k?set['name'+k]:item.name]));
+      if(set['workoutId'+k])ids.add(set['workoutId'+k]);
+    });
+  });
+  var records=workouts.filter(function(w){
+    return w.date===item.date&&(ids.has(w.id)||keys.has(JSON.stringify([w.part,w.name])));
+  });
+  var seconds=0,known=0;
+  records.forEach(function(w){
+    var duration=planDurationSeconds(w);
+    if(Number.isFinite(duration)&&duration>0&&duration<=86400){seconds+=duration;known++;}
+  });
+  if(!records.length)return '실제 0분';
+  if(!known)return '실제 시간 미기록';
+  return '실제 '+(seconds<60?'1분 미만':Math.round(seconds/60)+'분')+(known<records.length?' (일부 기록)':'');
+}
+
 function renderPlanTimeSummary(items) {
   var summary=document.getElementById('planTimeSummary');
   if(!summary) return;
@@ -3862,7 +3883,7 @@ function renderPlanTimeSummary(items) {
   summary.hidden=!items.length&&!workouts.length;
   items.forEach(function(item){
     var label=document.getElementById('plan-time-'+item.id);
-    if(label)label.textContent='예상 '+planTimeLabel(estimatePlanItemTime(item,db.workout));
+    if(label)label.textContent='예상 '+planTimeLabel(estimatePlanItemTime(item,db.workout))+' · '+planItemActualTimeLabel(item,workouts);
   });
   summary.innerHTML=workoutTimeComparisonHTML(items,workouts);
 }
