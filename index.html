@@ -1408,6 +1408,8 @@ function loadDataFromFirestore() {
     });
 
     isHistoryFullyLoaded = true;
+    nutritionReminderReady=true;
+    setTimeout(checkNutritionReminders,700);
 
     setTimeout(function() {
       updateAttendance(); updateWeeklyReport(); renderGoalsCard();
@@ -3407,6 +3409,72 @@ function setNutritionTimeNow() {
   var now = new Date();
   document.getElementById('nuTime').value = now.getHours().toString().padStart(2,'0') + ':' + now.getMinutes().toString().padStart(2,'0');
 }
+
+var nutritionReminderReady=false;
+var nutritionReminderSnooze=0;
+var nutritionReminderRules=[
+  {key:'glutamine',name:'글루타민',qty:2,unit:'g',time:'06:15'},
+  {key:'vitamin_d',name:'비타민D',qty:1,unit:'개',time:'06:15'},
+  {key:'creatine',name:'크레아틴',qty:5,unit:'g',time:'06:15'},
+  {key:'chicken',name:'닭가슴살',qty:100,unit:'g',time:'07:00'}
+];
+function nutritionReminderClock(){
+  var kst=new Date(Date.now()+9*3600000).toISOString();
+  return {date:kst.slice(0,10),time:kst.slice(11,16)};
+}
+function nutritionReminderName(name){return String(name||'').replace(/\s/g,'').toLowerCase();}
+function nutritionReminderRecorded(rule,date){
+  return db.nutrition.some(function(n){return n.date===date&&(n.id==='routine_'+date+'_'+rule.key||
+    (nutritionReminderName(n.name)===nutritionReminderName(rule.name)&&Number(n.qty)===rule.qty&&String(n.unit||'').toLowerCase()===rule.unit));});
+}
+function nutritionReminderSkipped(rule,date){
+  try{return localStorage.getItem('nutritionSkip_'+rule.key)===date;}catch(e){return false;}
+}
+function pendingNutritionReminders(){
+  var now=nutritionReminderClock();
+  return nutritionReminderRules.filter(function(r){return r.time<=now.time&&!nutritionReminderRecorded(r,now.date)&&!nutritionReminderSkipped(r,now.date);});
+}
+function closeNutritionReminder(){
+  var el=document.getElementById('nutritionReminderModal');if(el)el.classList.remove('active');
+  nutritionReminderSnooze=Date.now()+10*60000;
+}
+function checkNutritionReminders(){
+  if(!nutritionReminderReady||document.hidden||Date.now()<nutritionReminderSnooze)return;
+  if(document.querySelector('.modal.active:not(#nutritionReminderModal)'))return;
+  var pending=pendingNutritionReminders(),el=document.getElementById('nutritionReminderModal');
+  if(!pending.length){if(el)el.classList.remove('active');return;}
+  if(!el){
+    el=document.createElement('div');el.id='nutritionReminderModal';el.className='modal';el.style.zIndex='280';
+    el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');el.setAttribute('aria-label','오늘 영양 기록 확인');
+    el.onclick=function(e){if(e.target===el)closeNutritionReminder();};document.body.appendChild(el);
+  }
+  el.innerHTML='<div class="modal-content bg-white dark:bg-gray-800 p-5"><h3 class="font-bold text-lg dark:text-white">오늘 영양 기록을 등록할까요?</h3>'
+    +'<p class="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-4">'+nutritionReminderClock().date+' · 실제로 섭취한 항목만 승인해 주세요. 표시된 예정 시각으로 저장합니다.</p>'
+    +pending.map(function(r){return '<div class="flex items-center justify-between gap-2 border-b dark:border-gray-700 py-3"><div class="dark:text-white text-sm"><b>'+r.name+' '+r.qty+r.unit+'</b><div class="text-xs text-gray-500">'+r.time+'</div></div><div class="flex gap-2"><button type="button" data-rule="'+r.key+'" onclick="approveNutritionReminder(this.dataset.rule,this)" class="bg-green-600 text-white rounded-lg px-3 py-2 text-sm">승인</button><button type="button" data-rule="'+r.key+'" onclick="skipNutritionReminder(this.dataset.rule)" class="bg-gray-100 dark:bg-gray-700 dark:text-white rounded-lg px-2 py-2 text-xs">오늘 안 함</button></div></div>';}).join('')
+    +'<button type="button" onclick="closeNutritionReminder()" class="w-full mt-4 py-2 text-sm text-gray-500 dark:text-gray-300">나중에 (10분 뒤 다시 확인)</button></div>';
+  el.classList.add('active');
+}
+function skipNutritionReminder(key){
+  var rule=nutritionReminderRules.find(function(r){return r.key===key;});if(!rule)return;
+  try{localStorage.setItem('nutritionSkip_'+key,nutritionReminderClock().date);}catch(e){closeNutritionReminder();return;}
+  checkNutritionReminders();
+}
+function approveNutritionReminder(key,button){
+  if(!nutritionReminderReady)return;
+  var rule=nutritionReminderRules.find(function(r){return r.key===key;}),now=nutritionReminderClock();
+  if(!rule||rule.time>now.time)return;
+  if(button)button.disabled=true;
+  if(nutritionReminderRecorded(rule,now.date)){checkNutritionReminders();return;}
+  var name=Object.keys(db.refNutrition||{}).find(function(n){return nutritionReminderName(n)===nutritionReminderName(rule.name);})||rule.name;
+  var data={id:'routine_'+now.date+'_'+rule.key,date:now.date,time:rule.time,name:name,qty:rule.qty,unit:rule.unit};
+  data.protein=getNutritionRecordProtein(data);
+  db.nutrition.push(data);gasRun('saveRow','nutrition',data);
+  updateTodayProtein();updateTodayViews();updateWeeklyReport();updateAttendance();
+  checkNutritionReminders();
+}
+document.addEventListener('visibilitychange',function(){if(!document.hidden)checkNutritionReminders();});
+window.addEventListener('focus',checkNutritionReminders);
+setInterval(checkNutritionReminders,30000);
 
 function saveNutrition(){
   var previousNutrition=editingType==='nutrition'&&db.nutrition.find(function(n){return n.id===editingId;});
