@@ -3416,7 +3416,9 @@ var nutritionReminderRules=[
   {key:'glutamine',name:'글루타민',qty:2,unit:'g',time:'06:15'},
   {key:'vitamin_d',name:'비타민D',qty:1,unit:'개',time:'06:15'},
   {key:'creatine',name:'크레아틴',qty:5,unit:'g',time:'06:15'},
-  {key:'chicken',name:'닭가슴살',qty:100,unit:'g',time:'07:00'}
+  {key:'chicken',name:'닭가슴살',qty:100,unit:'g',time:'07:00'},
+  {key:'chicken_1700',name:'닭가슴살',qty:100,unit:'g',time:'17:00'},
+  {key:'chicken_1930',name:'닭가슴살',qty:100,unit:'g',time:'19:30'}
 ];
 function nutritionReminderClock(){
   var kst=new Date(Date.now()+9*3600000).toISOString();
@@ -3424,8 +3426,16 @@ function nutritionReminderClock(){
 }
 function nutritionReminderName(name){return String(name||'').replace(/\s/g,'').toLowerCase();}
 function nutritionReminderRecorded(rule,date){
-  return db.nutrition.some(function(n){return n.date===date&&(n.id==='routine_'+date+'_'+rule.key||
-    (nutritionReminderName(n.name)===nutritionReminderName(rule.name)&&Number(n.qty)===rule.qty&&String(n.unit||'').toLowerCase()===rule.unit));});
+  var repeated=nutritionReminderRules.filter(function(r){return nutritionReminderName(r.name)===nutritionReminderName(rule.name);}).length>1;
+  var recordId='routine_'+date+'_'+rule.key;
+  return db.nutrition.some(function(n){
+    if(n.date!==date)return false;
+    if(n.id===recordId)return true;
+    // Another scheduled serving must never satisfy this time slot.
+    if(String(n.id||'').startsWith('routine_'))return false;
+    return nutritionReminderName(n.name)===nutritionReminderName(rule.name)&&Number(n.qty)===rule.qty&&
+      String(n.unit||'').toLowerCase()===rule.unit&&(!repeated||String(n.time||'').slice(0,5)===rule.time);
+  });
 }
 function nutritionReminderSkipped(rule,date){
   try{return localStorage.getItem('nutritionSkip_'+rule.key)===date;}catch(e){return false;}
