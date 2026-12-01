@@ -3439,11 +3439,37 @@ function nutritionReminderRecorded(rule,date){
   });
 }
 function nutritionReminderSkipped(rule,date){
-  try{return localStorage.getItem('nutritionSkip_'+rule.key)===date;}catch(e){return false;}
+  try{return localStorage.getItem('nutritionSkip_'+rule.key)===date||localStorage.getItem('nutritionSkip_'+date+'_'+rule.key)==='1';}catch(e){return false;}
 }
+var nutritionReminderBackfillStart='';
 function pendingNutritionReminders(){
-  var now=nutritionReminderClock();
-  return nutritionReminderRules.filter(function(r){return r.time<=now.time&&!nutritionReminderRecorded(r,now.date)&&!nutritionReminderSkipped(r,now.date);});
+  var now=nutritionReminderClock(),end=now.date+'T'+now.time;
+  if(!nutritionReminderBackfillStart){
+    try{nutritionReminderBackfillStart=localStorage.getItem('nutritionReminderBackfillStart')||'';}catch(e){}
+    if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(nutritionReminderBackfillStart)||nutritionReminderBackfillStart>end){
+      var stamps=db.nutrition.map(function(n){
+        return /^\d{4}-\d{2}-\d{2}$/.test(n.date||'')?n.date+'T'+(/^\d{2}:\d{2}/.test(n.time||'')?n.time.slice(0,5):'00:00'):'';
+      }).filter(function(t){return t&&t<=end;}).sort();
+      nutritionReminderBackfillStart=stamps.length?stamps[stamps.length-1]:now.date+'T00:00';
+    }
+    try{localStorage.setItem('nutritionReminderBackfillStart',nutritionReminderBackfillStart);}catch(e){}
+  }
+  var pending=[],start=nutritionReminderBackfillStart;
+  for(var day=new Date(start.slice(0,10)+'T00:00:00Z');day.toISOString().slice(0,10)<=now.date;day.setUTCDate(day.getUTCDate()+1)){
+    var date=day.toISOString().slice(0,10);
+    nutritionReminderRules.forEach(function(r){
+      var stamp=date+'T'+r.time;
+      if(stamp>=start&&stamp<=end&&!nutritionReminderRecorded(r,date)&&!nutritionReminderSkipped(r,date))
+        pending.push(Object.assign({},r,{date:date}));
+    });
+  }
+  // Keep the original boundary until every outstanding item is handled,
+  // even when a newer item is approved first or the page is reloaded.
+  if(!pending.length){
+    nutritionReminderBackfillStart='';
+    try{localStorage.removeItem('nutritionReminderBackfillStart');}catch(e){}
+  }
+  return pending;
 }
 function closeNutritionReminder(){
   var el=document.getElementById('nutritionReminderModal');if(el)el.classList.remove('active');
@@ -3456,28 +3482,30 @@ function checkNutritionReminders(){
   if(!pending.length){if(el)el.classList.remove('active');return;}
   if(!el){
     el=document.createElement('div');el.id='nutritionReminderModal';el.className='modal';el.style.zIndex='280';
-    el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');el.setAttribute('aria-label','오늘 영양 기록 확인');
+    el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');el.setAttribute('aria-label','미등록 영양 기록 확인');
     el.onclick=function(e){if(e.target===el)closeNutritionReminder();};document.body.appendChild(el);
   }
-  el.innerHTML='<div class="modal-content bg-white dark:bg-gray-800 p-5"><h3 class="font-bold text-lg dark:text-white">오늘 영양 기록을 등록할까요?</h3>'
-    +'<p class="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-4">'+nutritionReminderClock().date+' · 실제로 섭취한 항목만 승인해 주세요. 표시된 예정 시각으로 저장합니다.</p>'
-    +pending.map(function(r){return '<div class="flex items-center justify-between gap-2 border-b dark:border-gray-700 py-3"><div class="dark:text-white text-sm"><b>'+r.name+' '+r.qty+r.unit+'</b><div class="text-xs text-gray-500">'+r.time+'</div></div><div class="flex gap-2"><button type="button" data-rule="'+r.key+'" onclick="approveNutritionReminder(this.dataset.rule,this)" class="bg-green-600 text-white rounded-lg px-3 py-2 text-sm">승인</button><button type="button" data-rule="'+r.key+'" onclick="skipNutritionReminder(this.dataset.rule)" class="bg-gray-100 dark:bg-gray-700 dark:text-white rounded-lg px-2 py-2 text-xs">오늘 안 함</button></div></div>';}).join('')
+  el.innerHTML='<div class="modal-content bg-white dark:bg-gray-800 p-5" style="max-height:85vh;overflow-y:auto"><h3 class="font-bold text-lg dark:text-white">미등록 영양 기록을 등록할까요?</h3>'
+    +'<p class="text-xs text-gray-500 dark:text-gray-400 mt-1 mb-4">'+nutritionReminderClock().date+' · 실제로 섭취한 항목만 승인해 주세요. 표시된 날짜와 예정 시각으로 저장합니다.</p>'
+    +pending.map(function(r){return '<div class="flex items-center justify-between gap-2 border-b dark:border-gray-700 py-3"><div class="dark:text-white text-sm"><b>'+r.name+' '+r.qty+r.unit+'</b><div class="text-xs text-gray-500">'+r.date+' · '+r.time+'</div></div><div class="flex gap-2"><button type="button" data-rule="'+r.key+'" data-date="'+r.date+'" onclick="approveNutritionReminder(this.dataset.rule,this,this.dataset.date)" class="bg-green-600 text-white rounded-lg px-3 py-2 text-sm">승인</button><button type="button" data-rule="'+r.key+'" data-date="'+r.date+'" onclick="skipNutritionReminder(this.dataset.rule,this.dataset.date)" class="bg-gray-100 dark:bg-gray-700 dark:text-white rounded-lg px-2 py-2 text-xs">이날 안 함</button></div></div>';}).join('')
     +'<button type="button" onclick="closeNutritionReminder()" class="w-full mt-4 py-2 text-sm text-gray-500 dark:text-gray-300">나중에 (10분 뒤 다시 확인)</button></div>';
   el.classList.add('active');
 }
-function skipNutritionReminder(key){
+function skipNutritionReminder(key,date){
+  date=date||nutritionReminderClock().date;
   var rule=nutritionReminderRules.find(function(r){return r.key===key;});if(!rule)return;
-  try{localStorage.setItem('nutritionSkip_'+key,nutritionReminderClock().date);}catch(e){closeNutritionReminder();return;}
+  try{localStorage.setItem('nutritionSkip_'+date+'_'+key,'1');}catch(e){closeNutritionReminder();return;}
   checkNutritionReminders();
 }
-function approveNutritionReminder(key,button){
+function approveNutritionReminder(key,button,date){
   if(!nutritionReminderReady)return;
   var rule=nutritionReminderRules.find(function(r){return r.key===key;}),now=nutritionReminderClock();
-  if(!rule||rule.time>now.time)return;
+  date=date||now.date;
+  if(!rule||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date+'T'+rule.time>now.date+'T'+now.time)return;
   if(button)button.disabled=true;
-  if(nutritionReminderRecorded(rule,now.date)){checkNutritionReminders();return;}
+  if(nutritionReminderRecorded(rule,date)){checkNutritionReminders();return;}
   var name=Object.keys(db.refNutrition||{}).find(function(n){return nutritionReminderName(n)===nutritionReminderName(rule.name);})||rule.name;
-  var data={id:'routine_'+now.date+'_'+rule.key,date:now.date,time:rule.time,name:name,qty:rule.qty,unit:rule.unit};
+  var data={id:'routine_'+date+'_'+rule.key,date:date,time:rule.time,name:name,qty:rule.qty,unit:rule.unit};
   data.protein=getNutritionRecordProtein(data);
   db.nutrition.push(data);gasRun('saveRow','nutrition',data);
   updateTodayProtein();updateTodayViews();updateWeeklyReport();updateAttendance();
